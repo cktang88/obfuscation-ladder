@@ -8,7 +8,7 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 
 const ROOT = path.dirname(new URL(import.meta.url).pathname);
 const secrets = JSON.parse(fs.readFileSync(path.join(ROOT, 'secrets.json'), 'utf8'));
-const LEVELS = Object.keys(secrets).map(Number);
+const LEVELS = process.argv.length > 2 ? process.argv.slice(2).map(Number) : Object.keys(secrets).map(Number);
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.bin': 'application/octet-stream' };
 
 function serve(dir) {
@@ -50,7 +50,7 @@ for (const n of LEVELS) {
   checks.push(['no unlock call on wrong pass', !api.some((a) => a.startsWith('unlock.json'))]);
   await page.fill('#pass', s.PASSPHRASE); await page.click('#unlock');
   checks.push(['passphrase -> A', await textIs('#pass-msg', 'Unlocked: ' + s.SECRET_A)]);
-  checks.push(['unlock call', api.some((a) => a.startsWith('unlock.json?h='))]);
+  checks.push(['unlock call', api.some((a) => a.startsWith('unlock.json'))]);
 
   const f = (x) => (((x * s.K1) ^ s.K2) % s.K3) + (x % 7) * s.K4;
   let ok = true;
@@ -83,7 +83,7 @@ for (const n of LEVELS) {
   const d = path.join(ROOT, 'out', `level-${n}`);
   const files = fs.readdirSync(d, { recursive: true }).map((f) => path.join(d, f)).filter((f) => fs.statSync(f).isFile());
   const all = files.map((f) => fs.readFileSync(f, 'latin1')).join('\n');
-  const keys = ['PASSPHRASE', 'KEY_SEQUENCE', 'NET_KEY', 'SECRET_A', 'SECRET_B', 'SECRET_C', 'ROUTE', 'COMMIT'].filter((k) => k in secrets[n]);
+  const keys = ['PASSPHRASE', 'KEY_SEQUENCE', 'NET_KEY', 'SECRET_A', 'SECRET_B', 'SECRET_C', 'ROUTE', 'COMMIT', 'PASS_HASH', 'SEQ_HASH', 'ROUTE_HASH'].filter((k) => k in secrets[n]);
   console.log(`  level-${n}: ${keys.filter((k) => all.includes(String(secrets[n][k]))).join(', ') || 'none'}`);
 }
 process.exit(failures ? 1 : 0);

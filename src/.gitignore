@@ -1,6 +1,7 @@
 node_modules/
 out/
 dist-l5/
-react/src/secrets.js
-secrets.json
 .afterpack/
+react/src/secrets.js
+react/src/entry.js
+secrets.json
