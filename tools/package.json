@@ -1,0 +1,12 @@
+{
+  "name": "ladder-tester-tools",
+  "private": true,
+  "description": "Deobfuscation and DevTools helpers for testers",
+  "dependencies": {
+    "deobfuscator": "^2.4.6",
+    "js-beautify": "^2.0.3",
+    "prettier": "^3.10.3",
+    "restringer": "^2.3.0",
+    "webcrack": "^2.16.0"
+  }
+}
