@@ -1,0 +1,198 @@
+// Builds the six levels into out/level-1 .. out/level-6.
+// Every level gets its own random secrets (secrets.json); cracking one level gives nothing for another.
+// Hidden values are split between the app code (passphrase, key sequence, XOR key, K1, K4) and mock API
+// responses under api/ (secret messages, route token, K2, K3), which are XOR-encoded with the code's key.
+import { build as viteBuild } from 'vite';
+import JavaScriptObfuscator from 'javascript-obfuscator';
+import { minify as minifyHtml } from 'html-minifier-terser';
+import { execSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ROOT = path.dirname(new URL(import.meta.url).pathname);
+const OUT = path.join(ROOT, 'out');
+
+const WORDS = ['amber', 'falcon', 'quartz', 'harbor', 'violet', 'tundra', 'copper', 'meadow', 'cinder', 'lantern',
+  'saffron', 'glacier', 'orchid', 'bramble', 'zephyr', 'obsidian', 'juniper', 'marble', 'thistle', 'cobalt'];
+const pick = (arr) => arr[crypto.randomInt(arr.length)];
+const hex = (n) => crypto.randomBytes(n).toString('hex');
+const letters = (n) => Array.from({ length: n }, () => 'abcdefghijklmnopqrstuvwxyz'[crypto.randomInt(26)]).join('');
+
+function makeSecrets() {
+  return {
+    PASSPHRASE: `${pick(WORDS)}-${pick(WORDS)}-${crypto.randomInt(1000, 10000)}`,
+    SECRET_A: `A-${hex(4)}`,
+    SECRET_B: `B-${hex(4)}`,
+    SECRET_C: `C-${hex(4)}`,
+    KEY_SEQUENCE: letters(6),
+    ROUTE: hex(4),
+    K1: crypto.randomInt(101, 998),
+    K2: crypto.randomInt(1000, 65536),
+    K3: crypto.randomInt(5000, 100000),
+    K4: crypto.randomInt(11, 98),
+    NET_KEY: crypto.randomBytes(6).toString('base64url'),
+  };
+}
+
+// The values that live in the app code. Everything else only reaches the page through api/*.json.
+const CODE_KEYS = ['PASSPHRASE', 'KEY_SEQUENCE', 'NET_KEY', 'K1', 'K4'];
+
+function enc(str, key) {
+  const b = Buffer.from(str, 'latin1');
+  for (let i = 0; i < b.length; i++) b[i] ^= key.charCodeAt(i % key.length) ^ ((i * 7) & 255);
+  return b.toString('base64');
+}
+
+// Mock API: static JSON files the app fetches at runtime.
+function writeApi(outDir, s) {
+  const api = path.join(outDir, 'api');
+  fs.mkdirSync(api, { recursive: true });
+  const put = (name, obj) => fs.writeFileSync(path.join(api, name), JSON.stringify(obj));
+  put('health.json', { ok: true, uptime: crypto.randomInt(1000, 900000) });
+  put('config.json', { v: 2, region: 'eu-west-1', flags: enc(JSON.stringify({ route: s.ROUTE, k2: s.K2, k3: s.K3 }), s.NET_KEY) });
+  put('unlock.json', { status: 'ok', payload: enc(s.SECRET_A, s.NET_KEY) });
+  put('b.json', { status: 'ok', payload: enc(s.SECRET_B, s.NET_KEY) });
+  put('route.json', { status: 'ok', payload: enc(s.SECRET_C, s.NET_KEY) });
+}
+
+// Heavy javascript-obfuscator settings, used for levels 2, 4 and 5.
+const HEAVY = {
+  compact: true,
+  controlFlowFlattening: true,
+  controlFlowFlatteningThreshold: 0.75,
+  deadCodeInjection: true,
+  deadCodeInjectionThreshold: 0.4,
+  disableConsoleOutput: true,
+  identifierNamesGenerator: 'hexadecimal',
+  numbersToExpressions: true,
+  selfDefending: true,
+  simplify: true,
+  splitStrings: true,
+  splitStringsChunkLength: 5,
+  stringArray: true,
+  stringArrayCallsTransform: true,
+  stringArrayCallsTransformThreshold: 0.75,
+  stringArrayEncoding: ['rc4'],
+  stringArrayIndexShift: true,
+  stringArrayRotate: true,
+  stringArrayShuffle: true,
+  stringArrayWrappersCount: 2,
+  stringArrayWrappersChainedCalls: true,
+  stringArrayWrappersParametersMaxCount: 4,
+  stringArrayWrappersType: 'function',
+  stringArrayThreshold: 1,
+  transformObjectKeys: true,
+  unicodeEscapeSequence: false,
+};
+const obfuscate = (code) =>
+  JavaScriptObfuscator.obfuscate(code, { ...HEAVY, seed: crypto.randomInt(1, 2 ** 31) }).getObfuscatedCode();
+
+function renderVanilla(s) {
+  let html = fs.readFileSync(path.join(ROOT, 'vanilla/index.template.html'), 'utf8');
+  const map = { __PASSPHRASE__: s.PASSPHRASE, __KEY_SEQ__: s.KEY_SEQUENCE, __NET_KEY__: s.NET_KEY, __K1__: s.K1, __K4__: s.K4 };
+  for (const [k, v] of Object.entries(map)) html = html.replace(k, () => JSON.stringify(v));
+  if (html.includes('__')) throw new Error('unfilled placeholder in vanilla template');
+  return html;
+}
+
+async function buildReact(s, outDir, minify) {
+  const secretsJs = CODE_KEYS.map((k) => `export const ${k} = ${JSON.stringify(s[k])};`).join('\n') + '\n';
+  fs.writeFileSync(path.join(ROOT, 'react/src/secrets.js'), secretsJs);
+  await viteBuild({
+    configFile: path.join(ROOT, 'react/vite.config.js'),
+    logLevel: 'warn',
+    build: { outDir, minify },
+  });
+  fs.rmSync(path.join(ROOT, 'react/src/secrets.js'));
+  const assets = path.join(outDir, 'assets');
+  const jsFiles = fs.readdirSync(assets).filter((f) => f.endsWith('.js'));
+  if (jsFiles.length !== 1) throw new Error(`expected one JS chunk, got ${jsFiles}`);
+  return path.join(assets, jsFiles[0]);
+}
+
+fs.rmSync(OUT, { recursive: true, force: true });
+const secrets = {};
+const dir = (n) => path.join(OUT, `level-${n}`);
+
+// Level 1: plain HTML with a readable inline script.
+secrets[1] = makeSecrets();
+fs.mkdirSync(dir(1), { recursive: true });
+fs.writeFileSync(path.join(dir(1), 'index.html'), renderVanilla(secrets[1]));
+writeApi(dir(1), secrets[1]);
+
+// Level 2: same page, inline script run through javascript-obfuscator, HTML minified.
+secrets[2] = makeSecrets();
+{
+  const html = renderVanilla(secrets[2]).replace(/<script>([\s\S]*?)<\/script>/, (_, js) => `<script>${obfuscate(js)}</script>`);
+  const min = await minifyHtml(html, { collapseWhitespace: true, removeComments: true, minifyCSS: true, removeAttributeQuotes: true });
+  fs.mkdirSync(dir(2), { recursive: true });
+  fs.writeFileSync(path.join(dir(2), 'index.html'), min);
+  writeApi(dir(2), secrets[2]);
+}
+
+// Level 3: React app built with Vite, default minifier, no sourcemaps.
+secrets[3] = makeSecrets();
+await buildReact(secrets[3], dir(3), true);
+writeApi(dir(3), secrets[3]);
+
+// Level 4: React app built with Vite + terser, then the whole bundle through javascript-obfuscator.
+secrets[4] = makeSecrets();
+{
+  const js = await buildReact(secrets[4], dir(4), 'terser');
+  fs.writeFileSync(js, obfuscate(fs.readFileSync(js, 'utf8')));
+  writeApi(dir(4), secrets[4]);
+}
+
+// Level 5: level 4's pipeline, then the bundle is AES-256-GCM encrypted with key = SHA-256(source commit hash).
+// An obfuscated loader holds the commit hash, fetches payload.bin, decrypts it with WebCrypto and runs it.
+secrets[5] = makeSecrets();
+{
+  const commit = execSync('git rev-parse HEAD', { cwd: ROOT }).toString().trim();
+  const tmp = path.join(ROOT, 'dist-l5');
+  const jsPath = await buildReact(secrets[5], tmp, 'terser');
+  const bundle = obfuscate(fs.readFileSync(jsPath, 'utf8'));
+  const key = crypto.createHash('sha256').update(commit).digest();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ct = Buffer.concat([cipher.update(bundle, 'utf8'), cipher.final(), cipher.getAuthTag()]);
+  fs.mkdirSync(dir(5), { recursive: true });
+  fs.writeFileSync(path.join(dir(5), 'payload.bin'), Buffer.concat([iv, ct]));
+
+  const loader = `
+    (async function () {
+      var COMMIT = ${JSON.stringify(commit)};
+      var raw = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(COMMIT));
+      var key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+      var buf = new Uint8Array(await (await fetch('./payload.bin')).arrayBuffer());
+      var plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(0, 12) }, key, buf.slice(12));
+      var url = URL.createObjectURL(new Blob([plain], { type: 'text/javascript' }));
+      var s = document.createElement('script');
+      s.type = 'module';
+      s.src = url;
+      document.body.appendChild(s);
+    })();`;
+  const viteHtml = fs.readFileSync(path.join(tmp, 'index.html'), 'utf8');
+  const html = viteHtml.replace(/<script type="module"[^>]*><\/script>/, '').replace('</body>', () => `<script>${obfuscate(loader)}</script></body>`);
+  fs.writeFileSync(path.join(dir(5), 'index.html'), await minifyHtml(html, { collapseWhitespace: true, removeComments: true, minifyCSS: true }));
+  fs.rmSync(tmp, { recursive: true, force: true });
+  writeApi(dir(5), secrets[5]);
+  secrets[5].COMMIT = commit;
+}
+
+// Level 6: level 4 with AfterPack's extreme preset in place of javascript-obfuscator.
+secrets[6] = makeSecrets();
+{
+  await buildReact(secrets[6], dir(6), 'terser');
+  fs.rmSync(path.join(ROOT, '.afterpack'), { recursive: true, force: true });
+  execSync(`npx afterpack ${dir(6)} --preset=extreme --telemetry.enabled=false --build.backup=false`, { cwd: ROOT, stdio: 'inherit' });
+  fs.rmSync(path.join(ROOT, '.afterpack'), { recursive: true, force: true });
+  writeApi(dir(6), secrets[6]);
+}
+
+fs.writeFileSync(path.join(ROOT, 'secrets.json'), JSON.stringify(secrets, null, 2));
+for (let n = 1; n <= 6; n++) {
+  const files = fs.readdirSync(dir(n), { recursive: true }).filter((f) => fs.statSync(path.join(dir(n), f)).isFile());
+  const size = files.reduce((a, f) => a + fs.statSync(path.join(dir(n), f)).size, 0);
+  console.log(`level-${n}: ${files.join(', ')} (${(size / 1024).toFixed(1)} KB)`);
+}

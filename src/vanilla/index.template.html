@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vault</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem; color: #222; }
+    section { border: 1px solid #ddd; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+    input { padding: .4rem; font-size: 1rem; }
+    button { padding: .4rem .8rem; font-size: 1rem; }
+    .msg { margin-top: .6rem; font-family: ui-monospace, monospace; }
+  </style>
+</head>
+<body>
+  <h1>Vault</h1>
+  <section>
+    <p>Enter the passphrase to unlock.</p>
+    <input id="pass" type="password" placeholder="passphrase">
+    <button id="unlock">Unlock</button>
+    <div id="pass-msg" class="msg"></div>
+  </section>
+  <section>
+    <p>Calculator</p>
+    <input id="num" type="number" min="0" max="999999" placeholder="0 to 999999">
+    <button id="compute">Compute</button>
+    <div id="num-msg" class="msg"></div>
+  </section>
+  <div id="extra" class="msg"></div>
+  <div id="route" class="msg"></div>
+  <script>
+    (function () {
+      var PASSPHRASE = __PASSPHRASE__;
+      var KEY_SEQUENCE = __KEY_SEQ__;
+      var NET_KEY = __NET_KEY__;
+      var K1 = __K1__, K4 = __K4__;
+      var config = null;
+
+      function decode(b64) {
+        var bin = atob(b64), out = '';
+        for (var i = 0; i < bin.length; i++) {
+          out += String.fromCharCode(bin.charCodeAt(i) ^ NET_KEY.charCodeAt(i % NET_KEY.length) ^ ((i * 7) & 255));
+        }
+        return out;
+      }
+
+      function api(path) {
+        return fetch('./api/' + path, { headers: { 'X-Client': 'vault/1.4' } }).then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        });
+      }
+
+      function compute(n) {
+        return (((n * K1) ^ config.k2) % config.k3) + (n % 7) * K4;
+      }
+
+      function hashOf(s) {
+        var h = 5381;
+        for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+        return h.toString(16);
+      }
+
+      document.getElementById('unlock').addEventListener('click', function () {
+        var value = document.getElementById('pass').value;
+        var out = document.getElementById('pass-msg');
+        if (value !== PASSPHRASE) { out.textContent = 'Wrong passphrase.'; return; }
+        api('unlock.json?h=' + hashOf(value)).then(function (res) {
+          out.textContent = 'Unlocked: ' + decode(res.payload);
+        });
+      });
+
+      document.getElementById('compute').addEventListener('click', function () {
+        var n = Math.floor(Number(document.getElementById('num').value));
+        var out = document.getElementById('num-msg');
+        if (!config) { out.textContent = 'Still loading.'; return; }
+        if (!(n >= 0 && n <= 999999)) { out.textContent = 'Enter a whole number from 0 to 999999.'; return; }
+        out.textContent = 'Result: ' + compute(n);
+      });
+
+      var typed = '';
+      document.addEventListener('keydown', function (e) {
+        if (e.target && e.target.tagName === 'INPUT') return;
+        if (e.key.length !== 1) return;
+        typed = (typed + e.key.toLowerCase()).slice(-KEY_SEQUENCE.length);
+        if (typed === KEY_SEQUENCE) {
+          api('b.json').then(function (res) { document.getElementById('extra').textContent = decode(res.payload); });
+        }
+      });
+
+      function checkRoute() {
+        var el = document.getElementById('route');
+        if (config && location.hash === '#/' + config.route) {
+          api('route.json').then(function (res) { el.textContent = decode(res.payload); });
+        } else {
+          el.textContent = '';
+        }
+      }
+      window.addEventListener('hashchange', checkRoute);
+
+      api('health.json').catch(function () {});
+      api('config.json').then(function (res) {
+        config = JSON.parse(decode(res.flags));
+        checkRoute();
+      });
+    })();
+  </script>
+</body>
+</html>
