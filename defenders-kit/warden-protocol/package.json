@@ -1,0 +1,21 @@
+{
+  "name": "warden-protocol",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Server-gated oblivious key release — structural defense against client-side secret extraction",
+  "scripts": {
+    "build": "esbuild client-src.js --bundle --format=esm --outfile=public/bundle.js",
+    "seal": "node seal.mjs",
+    "demo": "node demo.mjs",
+    "start": "node warden-server.mjs"
+  },
+  "dependencies": {
+    "@noble/ciphers": "^1.0.0",
+    "@noble/curves": "^1.6.0",
+    "@noble/hashes": "^1.5.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

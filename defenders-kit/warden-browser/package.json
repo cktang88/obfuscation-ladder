@@ -1,0 +1,14 @@
+{
+  "name": "warden-browser",
+  "private": true,
+  "type": "module",
+  "description": "Defensive hardening layer: interaction-gated, server-released secret for the Vault app.",
+  "scripts": {
+    "protect": "node protect.mjs",
+    "serve": "node server.mjs",
+    "demo": "node demo.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.63.0"
+  }
+}

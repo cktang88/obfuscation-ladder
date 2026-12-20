@@ -1,0 +1,8 @@
+node_modules/
+# generated at runtime / build — never commit (some hold demo keys)
+warden-browser/keystore.json
+warden-browser/client/secret.json
+warden-protocol/server-state.json
+warden-protocol/answers.json
+warden-protocol/public/vault.json
+warden-protocol/public/bundle.js

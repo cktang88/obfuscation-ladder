@@ -100,6 +100,10 @@ Times are each tester's own estimate, and most of it went on confirming results 
 - **A secret that ships to the browser *as a value* can be recovered.** For levels 1-6, obfuscation only raised the price, from about 10 minutes of an LLM's time to about 25. The webcrack, restringer and synchrony tools were provided; for levels 2-5 only webcrack was needed, and for 6-7 it took hand-written AST passes.
 - **The thing that actually held was never shipping the secret as a recoverable value.** Level 7's win isn't its obfuscation (that was peeled, like level 6's) — it's that the passphrase exists only as a 600k-iteration PBKDF2 hash, and secret A only as ciphertext keyed on the passphrase. There is nothing to read and nothing feasible to brute-force. Where a secret's input space *is* small enough to search (the 6-letter sequence, the 8-hex route), hardening buys only seconds. The lesson for a defender: a client-side secret is safe only when it never exists in the client as a value and its key has too much entropy to guess.
 
+### Defenders' kit
+
+The constructive flip of all this — "so what *does* hold?" — is worked out in [`defenders-kit/`](defenders-kit/README.md): two small, working, honestly-scoped defenses (a server-gated verifiable-OPRF key release, and a key-off-client interaction-gated scheme) with demos, built from the ladder's failure analysis. Short version: never ship the secret as a usable value, anchor unforgeability in a server or hardware, and treat all client-side hardening as cost rather than a floor.
+
 ### Pilot round
 
 A first round tested levels 1–3 of earlier builds that had every secret in the code and made no API calls. All three scored 7/7, checked afterwards against those builds; level 2's javascript-obfuscator output again fell to `webcrack` in one pass. See [answers/reports/pilot.md](answers/reports/pilot.md).
@@ -118,6 +122,7 @@ src/                the source and build pipeline
   verify.mjs        checks every level's hidden features in Chromium
 answers/            secrets.json: the answer key for the builds in levels/
   reports/          each tester's full report, plus the pilot round
+defenders-kit/      two working defenses + demos (the constructive flip)
 ```
 
 Level passwords:
